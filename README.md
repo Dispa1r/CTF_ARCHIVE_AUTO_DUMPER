@@ -1,5 +1,7 @@
 # Auto CTF Dumper
+[generated mainly by cursor]
 
+todo: add auto analyze agent
 一个自动化工具，用于 dump [CTF-Archives](https://github.com/CTF-Archives) 组织下的所有仓库及其最新的 release。
 
 ## 功能特性
