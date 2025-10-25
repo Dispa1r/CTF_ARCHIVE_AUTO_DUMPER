@@ -1,0 +1,15 @@
+{
+  "_comment": "CTF-Archives Dumper 配置文件示例",
+  "_usage": "复制此文件为 config.json 并根据需要修改",
+  
+  "skip_repos": [
+    "ctf-docker-template",
+    "CTF_Archive_CN"
+  ],
+  
+  "only_pwn_repos": false,
+  
+  "_skip_repos_description": "要跳过的仓库名称列表，支持精确匹配",
+  "_only_pwn_repos_description": "设置为 true 时，只下载 README 中包含 'pwn' 关键字的仓库（跳过没有 pwn 字眼的，不区分大小写）"
+}
+

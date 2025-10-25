@@ -17,24 +17,29 @@ import time
 import zipfile
 import tarfile
 import shutil
+import base64
 
 
 class CTFArchivesDumper:
     """CTF-Archives 仓库和 release 下载器"""
     
-    def __init__(self, token: Optional[str] = None, output_dir: str = "output"):
+    def __init__(self, token: Optional[str] = None, output_dir: str = "output", skip_repos: Optional[List[str]] = None, only_pwn_repos: bool = False):
         """
         初始化 Dumper
         
         Args:
             token: GitHub Personal Access Token (可选，但建议提供以避免 API 限制)
             output_dir: 输出目录
+            skip_repos: 要跳过的仓库名称列表
+            only_pwn_repos: 是否只下载 README 中包含 pwn 关键字的仓库（跳过没有 pwn 字眼的）
         """
         self.org_name = "CTF-Archives"
         self.token = token
         self.output_dir = Path(output_dir)
         self.repos_dir = self.output_dir / "repositories"
         self.base_url = "https://api.github.com"
+        self.skip_repos = set(skip_repos) if skip_repos else set()
+        self.only_pwn_repos = only_pwn_repos
         
         # 创建目录
         self.repos_dir.mkdir(parents=True, exist_ok=True)
@@ -45,6 +50,12 @@ class CTFArchivesDumper:
         }
         if self.token:
             self.headers["Authorization"] = f"token {self.token}"
+        
+        # 打印配置信息
+        if self.skip_repos:
+            print(f"[*] 配置了跳过的仓库: {', '.join(self.skip_repos)}")
+        if self.only_pwn_repos:
+            print(f"[*] 只下载 README 中包含 'pwn' 关键字的仓库")
     
     def get_all_repositories(self) -> List[Dict]:
         """获取组织下的所有仓库"""
@@ -135,6 +146,50 @@ class CTFArchivesDumper:
             except subprocess.CalledProcessError as e:
                 print(f"[!] 仓库克隆失败: {e.stderr}")
                 return False
+    
+    def check_readme_for_pwn(self, repo_name: str) -> bool:
+        """
+        检查仓库的 README.md 是否包含 pwn 关键字
+        
+        Args:
+            repo_name: 仓库名称
+            
+        Returns:
+            如果 README 包含 pwn 关键字返回 True，否则返回 False
+        """
+        repo_path = self.repos_dir / repo_name
+        readme_path = repo_path / "README.md"
+        
+        # 如果本地已有 README，直接读取
+        if readme_path.exists():
+            try:
+                with open(readme_path, 'r', encoding='utf-8', errors='ignore') as f:
+                    content = f.read().lower()
+                    return 'pwn' in content or 'Pwn' in content or 'PWN' in content
+            except Exception as e:
+                print(f"[!] 读取本地 README 失败: {e}")
+        
+        # 如果本地没有，从 GitHub API 获取
+        url = f"{self.base_url}/repos/{self.org_name}/{repo_name}/readme"
+        try:
+            response = requests.get(url, headers=self.headers)
+            if response.status_code == 404:
+                # 没有 README
+                return False
+            
+            response.raise_for_status()
+            readme_data = response.json()
+            
+            # GitHub API 返回的是 base64 编码的内容
+            content = base64.b64decode(readme_data.get('content', '')).decode('utf-8', errors='ignore').lower()
+            return 'pwn' in content
+            
+        except requests.exceptions.RequestException as e:
+            print(f"[!] 获取 README 失败: {e}")
+            return False
+        except Exception as e:
+            print(f"[!] 处理 README 内容失败: {e}")
+            return False
     
     def get_latest_release(self, repo: Dict) -> Optional[Dict]:
         """
@@ -406,7 +461,9 @@ class CTFArchivesDumper:
             "cloned_repos": 0,
             "downloaded_releases": 0,
             "failed_repos": [],
-            "skipped_repos": []  # 没有 release 的仓库
+            "skipped_repos": [],  # 没有 release 的仓库
+            "skipped_by_config": [],  # 配置跳过的仓库
+            "skipped_by_pwn": []  # 因为 README 包含 pwn 而跳过的仓库
         }
         
         # 处理每个仓库
@@ -419,6 +476,12 @@ class CTFArchivesDumper:
             print(f"[*] 仓库: {repo_name} (更新于 {repo_updated})")
             
             stats["repos_checked"] += 1
+            
+            # 检查是否在跳过列表中
+            if repo_name in self.skip_repos:
+                print(f"[-] 仓库在跳过列表中，跳过处理")
+                stats["skipped_by_config"].append(repo_name)
+                continue
             
             # 先检查是否有 release
             release = None
@@ -442,8 +505,20 @@ class CTFArchivesDumper:
                 else:
                     stats["failed_repos"].append(repo_name)
             
-            # 下载 release
-            if download_releases and release:
+            # 检查 README 是否包含 pwn（如果启用了此选项）
+            skip_download = False
+            if download_releases and release and self.only_pwn_repos:
+                print(f"[*] 检查 README 是否包含 pwn 关键字...")
+                has_pwn = self.check_readme_for_pwn(repo_name)
+                if not has_pwn:
+                    print(f"[-] README 不包含 pwn 关键字，跳过下载 release")
+                    stats["skipped_by_pwn"].append(repo_name)
+                    skip_download = True
+                else:
+                    print(f"[+] README 包含 pwn 关键字，继续下载")
+            
+            # 下载 release（如果没有被 pwn 检查跳过）
+            if download_releases and release and not skip_download:
                 if self.download_release_assets(repo, release):
                     stats["downloaded_releases"] += 1
             
@@ -466,6 +541,20 @@ class CTFArchivesDumper:
         if stats["failed_repos"]:
             print(f"[!] 失败的仓库: {', '.join(stats['failed_repos'])}")
         
+        if stats["skipped_by_config"]:
+            print(f"[*] 配置跳过的仓库: {len(stats['skipped_by_config'])} 个")
+            if len(stats["skipped_by_config"]) <= 10:
+                print(f"    {', '.join(stats['skipped_by_config'])}")
+            else:
+                print(f"    前 10 个: {', '.join(stats['skipped_by_config'][:10])}...")
+        
+        if stats["skipped_by_pwn"]:
+            print(f"[*] 因不包含 pwn 关键字跳过的仓库: {len(stats['skipped_by_pwn'])} 个")
+            if len(stats["skipped_by_pwn"]) <= 10:
+                print(f"    {', '.join(stats['skipped_by_pwn'])}")
+            else:
+                print(f"    前 10 个: {', '.join(stats['skipped_by_pwn'][:10])}...")
+        
         if stats["skipped_repos"]:
             print(f"[*] 跳过的仓库（无 release）: {len(stats['skipped_repos'])} 个")
             if len(stats["skipped_repos"]) <= 10:
@@ -485,6 +574,19 @@ class CTFArchivesDumper:
             }, f, indent=2, ensure_ascii=False)
         
         print(f"[*] 统计信息已保存到: {stats_file}")
+
+
+def load_config_file(config_path: str) -> Dict:
+    """从配置文件加载配置"""
+    try:
+        with open(config_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        print(f"[!] 配置文件不存在: {config_path}")
+        return {}
+    except json.JSONDecodeError as e:
+        print(f"[!] 配置文件格式错误: {e}")
+        return {}
 
 
 def main():
@@ -507,6 +609,15 @@ def main():
   
   # 指定输出目录
   python dumper.py --output /path/to/output
+  
+  # 跳过指定的仓库
+  python dumper.py --skip-repos repo1 repo2 repo3
+  
+  # 只下载 README 中包含 pwn 的仓库
+  python dumper.py --only-pwn
+  
+  # 使用配置文件
+  python dumper.py --config config.json
         """
     )
     
@@ -534,12 +645,41 @@ def main():
         help='不下载 release'
     )
     
+    parser.add_argument(
+        '--skip-repos',
+        nargs='+',
+        help='要跳过的仓库名称列表',
+        default=[]
+    )
+    
+    parser.add_argument(
+        '--only-pwn',
+        action='store_true',
+        help='只下载 README 中包含 pwn 关键字的仓库（跳过没有 pwn 字眼的）'
+    )
+    
+    parser.add_argument(
+        '--config',
+        help='配置文件路径（JSON 格式）',
+        default=None
+    )
+    
     args = parser.parse_args()
+    
+    # 从配置文件读取配置
+    config = {}
+    if args.config:
+        config = load_config_file(args.config)
+    
+    # 合并跳过列表（命令行参数优先）
+    skip_repos = list(set(args.skip_repos + config.get('skip_repos', [])))
     
     # 创建 dumper 实例
     dumper = CTFArchivesDumper(
         token=args.token,
-        output_dir=args.output
+        output_dir=args.output,
+        skip_repos=skip_repos if skip_repos else None,
+        only_pwn_repos=args.only_pwn or config.get('only_pwn_repos', False)
     )
     
     # 运行

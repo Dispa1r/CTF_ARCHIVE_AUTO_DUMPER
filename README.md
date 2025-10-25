@@ -13,6 +13,8 @@ todo: add auto analyze agent
 - 🎯 自动下载每个仓库的最新 release 及其附件
 - 📂 **自动解压下载的压缩包**（支持 zip, tar.gz, tar.bz2, tar.xz, rar, 7z 等格式）
 - 🗑️ **自动清理** - 解压后删除原压缩包（节省磁盘空间）
+- ⚙️ **灵活配置** - 支持手动跳过指定仓库或通过配置文件管理
+- 🎯 **精准过滤** - 可选择只下载 README 中包含特定关键字（如 "pwn"）的仓库
 - 📊 生成详细的统计报告
 - 💾 保存 release 元信息
 - 🔄 支持增量更新（已存在的仓库会自动拉取更新）
@@ -106,9 +108,44 @@ export GITHUB_TOKEN=YOUR_GITHUB_TOKEN
 # 指定输出目录
 ./run.sh --output /path/to/custom/output
 
+# 跳过指定的仓库（手动配置）
+./run.sh --skip-repos repo1 repo2 repo3
+
+# 只下载 README 中包含 pwn 关键字的仓库
+./run.sh --only-pwn
+
+# 使用配置文件
+./run.sh --config config.json
+
 # 完整示例
-./run.sh --token YOUR_TOKEN --output ~/ctf-archive-backup --no-releases
+./run.sh --token YOUR_TOKEN --output ~/ctf-archive-backup --only-pwn --skip-repos test-repo
 ```
+
+### 配置文件
+
+你可以创建一个 JSON 配置文件来管理跳过的仓库列表：
+
+```json
+{
+  "skip_repos": [
+    "repo-name-1",
+    "repo-name-2",
+    "repo-name-3"
+  ],
+  "only_pwn_repos": true
+}
+```
+
+使用配置文件：
+```bash
+./run.sh --config config.json
+```
+
+配置文件说明：
+- `skip_repos`: 要跳过的仓库名称列表
+- `only_pwn_repos`: 是否只下载 README 中包含 "pwn" 关键字的仓库（跳过没有 pwn 字眼的）
+
+命令行参数会与配置文件合并，命令行参数优先级更高。
 
 ### 查看帮助
 
@@ -252,8 +289,16 @@ sudo yum install unrar p7zip
 ### Q: API 速率限制怎么办？
 A: 使用 GitHub Personal Access Token 可以将限制从 60/小时提升到 5000/小时。
 
-### Q: 如何只更新特定的仓库？
-A: 目前不支持，但你可以手动编辑脚本的 `get_all_repositories()` 方法来过滤仓库。
+### Q: 如何跳过某些不需要的仓库？
+A: 有两种方式：
+1. 使用命令行参数：`./run.sh --skip-repos repo1 repo2`
+2. 创建配置文件：`./run.sh --config config.json`
+
+### Q: 如何只下载 pwn 类题目的 release？
+A: 使用 `--only-pwn` 参数，程序会检查 README 中是否包含 "pwn" 关键字，如果不包含则跳过下载 release：
+```bash
+./run.sh --only-pwn
+```
 
 ### Q: 下载中断了怎么办？
 A: 直接重新运行脚本即可，已下载的内容会自动跳过。
